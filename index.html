@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Игра за телефон</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+    body {
+      margin: 0;
+      background: #14141e;
+      color: #fff;
+      font-family: "Segoe UI", Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    #hud {
+      width: 100%;
+      max-width: 600px;
+      padding: 8px 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: bold;
+      background: rgba(0, 0, 0, 0.45);
+    }
+    canvas {
+      width: 100%;
+      max-width: 600px;
+      flex: 1;
+      display: block;
+      background: #1e1e26;
+    }
+    #controls {
+      width: 100%;
+      max-width: 600px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 10px;
+      background: #101018;
+    }
+    .btn {
+      padding: 18px;
+      font-size: 20px;
+      font-weight: bold;
+      color: #fff;
+      background: #2b4c7e;
+      border: 2px solid #4a78bd;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .btn:active { background: #3f6fb8; transform: scale(0.98); }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <span id="infoLevel">Ниво: 1</span>
+    <span id="infoScore">Точки: 0</span>
+    <span id="infoHigh">Рекорд: 0</span>
+    <span id="infoLives">Животи: 3</span>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div id="controls">
+    <button class="btn" id="btnLeft">◀ НАЛЯВО</button>
+    <button class="btn" id="btnRight">НАДЯСНО ▶</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const infoLevel = document.getElementById("infoLevel");
+    const infoScore = document.getElementById("infoScore");
+    const infoHigh = document.getElementById("infoHigh");
+    const infoLives = document.getElementById("infoLives");
+
+    function loadImg(baseName) {
+      const exts = ["png", "jpg", "jpeg", "webp"];
+      const img = new Image();
+      let idx = 0;
+      img.onload = () => { img._loaded = true; };
+      img.onerror = () => {
+        idx++;
+        if (idx < exts.length) {
+          img.src = `Assets/${baseName}.${exts[idx]}`;
+        }
+      };
+      img.src = `Assets/${baseName}.${exts[0]}`;
+      return img;
+    }
+
+    const starImg = loadImg("star");
+    const bombImg = loadImg("bomb");
+    const bonusImg = loadImg("bonus");
+    const bgImg = loadImg("bg");
+
+    let score = 0;
+    let highScore = Number(localStorage.getItem("gameHighScore") || 0);
+    let lives = 3;
+    const maxLives = 5;
+    let level = 1;
+    let starSpeed = 4.5;
+    let bombSpeed = 6;
+    let bonusSpeed = 3.8;
+
+    let moveLeft = false;
+    let moveRight = false;
+    let playerColor = "#00bfff";
+
+    let bannerMessage = "";
+    let bannerTimer = 0;
+    let periodicCooldown = 280;
+    const periodicMessages = [
+      "ВНИМАНИЕ ЗА БОМБИТЕ!",
+      "СЪБИРАЙ ЗВЕЗДИТЕ!",
+      "ПАЗИ ЖИВОТИТЕ!",
+      "БЪРЗО НАДЯСНО И НАЛЯВО!",
+      "БОНУСЪТ НОСИ +3 ТОЧКИ!"
+    ];
+
+    let flashColor = "rgba(0,0,0,0)";
+    let flashAlpha = 0;
+
+    const player = { x: 140, y: 400, w: 110, h: 20 };
+    const star = { x: 120, y: 0, s: 56 };
+    const bomb = { x: 200, y: -140, s: 56 };
+    const bonus = { x: 80, y: -380, s: 56 };
+
+    const particles = Array.from({ length: 22 }, () => ({
+      x: Math.random() * 400,
+      y: Math.random() * 500,
+      speed: 1 + Math.random() * 2.5,
+      size: 2 + Math.random() * 3,
+      alpha: 0.25 + Math.random() * 0.55
+    }));
+
+    function resizeCanvas() {
+      canvas.width = canvas.clientWidth || 360;
+      canvas.height = canvas.clientHeight || 500;
+      player.y = canvas.height - 55;
+      if (player.x > canvas.width - player.w) {
+        player.x = Math.max(0, (canvas.width - player.w) / 2);
+      }
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+    player.x = (canvas.width - player.w) / 2;
+
+    function updateHud() {
+      infoLevel.textContent = `Ниво: ${level}`;
+      infoScore.textContent = `Точки: ${score}`;
+      infoHigh.textContent = `Рекорд: ${highScore}`;
+      infoLives.textContent = `Животи: ${lives}`;
+    }
+    updateHud();
+
+    function triggerFlash(rgbaBase, alpha) {
+      flashColor = rgbaBase;
+      flashAlpha = alpha;
+    }
+
+    function intersects(a, b) {
+      return (
+        a.x < b.x + b.s &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.s &&
+        a.y + a.h > b.y
+      );
+    }
+
+    function resetStar() {
+      star.y = -star.s;
+      star.x = 10 + Math.random() * Math.max(20, canvas.width - star.s - 20);
+    }
+
+    function resetBomb() {
+      bomb.y = -(60 + Math.random() * 180);
+      bomb.x = 10 + Math.random() * Math.max(20, canvas.width - bomb.s - 20);
+    }
+
+    function resetBonus() {
+      bonus.y = -(400 + Math.random() * 500);
+      bonus.x = 10 + Math.random() * Math.max(20, canvas.width - bonus.s - 20);
+    }
+
+    function addPoints(pts) {
+      score += pts;
+      if (score > highScore) {
+        highScore = score;
+        localStorage.setItem("gameHighScore", String(highScore));
+      }
+      const newLevel = Math.floor(score / 10) + 1;
+      if (newLevel > level) {
+        level = newLevel;
+        bannerMessage = `НИВО ${level}!`;
+        bannerTimer = 65;
+        triggerFlash("255, 215, 0", 0.25);
+      }
+      updateHud();
+    }
+
+    function loseLife() {
+      lives--;
+      triggerFlash("220, 20, 60", 0.35);
+      updateHud();
+
+      if (lives <= 0) {
+        alert(`Край на играта!\nНиво: ${level}\nТочки: ${score}\nРекорд: ${highScore}`);
+        score = 0;
+        lives = 3;
+        level = 1;
+        starSpeed = 4.5;
+        bombSpeed = 6;
+        player.w = 110;
+        player.x = (canvas.width - player.w) / 2;
+        playerColor = "#00bfff";
+        bannerMessage = "";
+        bannerTimer = 0;
+        periodicCooldown = 280;
+        updateHud();
+        resetStar();
+        resetBomb();
+        resetBonus();
+      }
+    }
+
+    function bindHold(btn, setFlag) {
+      const start = (e) => { e.preventDefault(); setFlag(true); };
+      const end = (e) => { e.preventDefault(); setFlag(false); };
+      btn.addEventListener("pointerdown", start);
+      btn.addEventListener("pointerup", end);
+      btn.addEventListener("pointerleave", end);
+      btn.addEventListener("pointercancel", end);
+    }
+    bindHold(document.getElementById("btnLeft"), (v) => moveLeft = v);
+    bindHold(document.getElementById("btnRight"), (v) => moveRight = v);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") moveLeft = true;
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") moveRight = true;
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") moveLeft = false;
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") moveRight = false;
+    });
+
+    function update() {
+      for (const p of particles) {
+        p.y += p.speed;
+        if (p.y > canvas.height) {
+          p.y = -p.size;
+          p.x = Math.random() * canvas.width;
+        }
+      }
+
+      if (flashAlpha > 0) {
+        flashAlpha = Math.max(0, flashAlpha - 0.02);
+      }
+
+      if (bannerTimer > 0) {
+        bannerTimer--;
+        if (bannerTimer === 0) bannerMessage = "";
+      } else if (!bannerMessage) {
+        if (periodicCooldown > 0) periodicCooldown--;
+        else {
+          bannerMessage = periodicMessages[Math.floor(Math.random() * periodicMessages.length)];
+          bannerTimer = 60;
+          periodicCooldown = 340;
+        }
+      }
+
+      const speed = Math.max(6, canvas.width / 55);
+      if (moveLeft) player.x = Math.max(0, player.x - speed);
+      if (moveRight) player.x = Math.min(canvas.width - player.w, player.x + speed);
+
+      star.y += starSpeed;
+      bomb.y += bombSpeed;
+      bonus.y += bonusSpeed;
+
+      if (intersects(player, star)) {
+        addPoints(1);
+        playerColor = `rgb(${80 + Math.floor(Math.random() * 175)}, ${80 + Math.floor(Math.random() * 175)}, ${80 + Math.floor(Math.random() * 175)})`;
+        if (score % 5 === 0) {
+          starSpeed += 0.6;
+          bombSpeed += 0.7;
+          if (player.w > 60) player.w -= 6;
+        }
+        resetStar();
+      }
+
+      if (intersects(player, bonus)) {
+        addPoints(3);
+        if (lives < maxLives) lives++;
+        bannerMessage = "БОНУС! +3 ТОЧКИ";
+        bannerTimer = 55;
+        triggerFlash("50, 205, 50", 0.28);
+        updateHud();
+        resetBonus();
+      }
+
+      if (star.y > canvas.height) { loseLife(); resetStar(); }
+      if (intersects(player, bomb)) { loseLife(); resetBomb(); }
+      if (bomb.y > canvas.height) resetBomb();
+      if (bonus.y > canvas.height) resetBonus();
+    }
+
+    function drawSprite(img, x, y, s, fallbackColor) {
+      if (img && img._loaded) {
+        ctx.drawImage(img, x, y, s, s);
+      } else {
+        ctx.fillStyle = fallbackColor;
+        ctx.beginPath();
+        ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (bgImg && bgImg._loaded) {
+        ctx.drawImage(bgImg, 0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "rgba(15, 15, 25, 0.35)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      for (const p of particles) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = playerColor;
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+
+      drawSprite(starImg, star.x, star.y, star.s, "gold");
+      drawSprite(bombImg, bomb.x, bomb.y, bomb.s, "crimson");
+      drawSprite(bonusImg, bonus.x, bonus.y, bonus.s, "limegreen");
+
+      if (flashAlpha > 0) {
+        ctx.fillStyle = `rgba(${flashColor}, ${flashAlpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      if (bannerMessage) {
+        ctx.font = "bold 22px 'Segoe UI', Arial";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillText(bannerMessage, canvas.width / 2 + 2, canvas.height / 2 - 28);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(bannerMessage, canvas.width / 2, canvas.height / 2 - 30);
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
